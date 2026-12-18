@@ -32,8 +32,15 @@ class Agent:
         """Work on `task` until the model answers without a tool call.
         Returns True if it finished, False if it ran out of steps."""
         self.effort = effort or self.config.effort
+        start = len(self.conversation.messages)
         try:
             return self._run(task, pin)
+        except (OSError, ValueError, RuntimeError):
+            # The server failed before answering this turn: forget the turn, so the
+            # chat isn't stuck resending a message the server can't take.
+            if len(self.conversation.messages) == start + 1:
+                self.conversation.rollback(start)
+            raise
         except KeyboardInterrupt:
             if not self.conversation.ends_with_assistant():   # keep turns alternating
                 self.conversation.add({"role": "assistant", "content": prompts.INTERRUPTED})

@@ -93,6 +93,16 @@ class ToolCalls(HarnessTest):
         self.assertIn("the only tool is python", self.tool_messages(self.server.requests[-1])[0]["content"])
 
 
+class Input(HarnessTest):
+    def test_undecodable_input_bytes_are_replaced_not_sent_as_surrogates(self):
+        self.server = FakeServer(scripted(done()))
+        task = b"half a char: \xc3 end"      # e.g. a terminal that deleted one byte of "\xc3\xa4"
+        r = subprocess.run([*HARNESS, "--url", self.server.url, "-C", self.workdir, "--yolo", task],
+                           cwd=REPO, capture_output=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.server.requests[0]["messages"][1]["content"], "half a char: \ufffd end")
+
+
 class Outputs(HarnessTest):
     def test_long_output_is_cut_with_marker_and_kept_in__out(self):
         r = self.run_harness(scripted(

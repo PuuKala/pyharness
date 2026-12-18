@@ -17,7 +17,7 @@ import time
 
 from . import prompts
 from .display import log
-from .util import cut
+from .util import clean, cut
 
 
 class Conversation:
@@ -40,12 +40,17 @@ class Conversation:
 
     def add_user(self, text, pin=False):
         """A message from the person; with pin=True it is never compressed."""
+        text = clean(text)
         if self.pending_notes:
             text += "\n" + "\n".join(self.pending_notes)
             self.pending_notes = []
         self.add({"role": "user", "content": text})
         if pin:
             self.pinned = len(self.messages)
+
+    def rollback(self, length):
+        """Drop messages back to `length`, e.g. after a turn whose request failed."""
+        del self.messages[length:]
 
     def ends_with_assistant(self):
         return self.messages[-1]["role"] == "assistant"

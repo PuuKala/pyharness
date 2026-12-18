@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import urllib.error
 import urllib.request
 import uuid
 from dataclasses import dataclass, field
@@ -78,8 +79,12 @@ class Client:
                 req["tool_choice"] = tool_choice
         r = urllib.request.Request(self.url + "/v1/chat/completions", json.dumps(req).encode(),
                                    {"Content-Type": "application/json"})
-        with urllib.request.urlopen(r, timeout=3600) as resp:
-            d = read_stream(resp, Live(stream_to)) if stream_to is not None else json.load(resp)
+        try:
+            with urllib.request.urlopen(r, timeout=3600) as resp:
+                d = read_stream(resp, Live(stream_to)) if stream_to is not None else json.load(resp)
+        except urllib.error.HTTPError as e:   # say what the server said, not just "400"
+            detail = e.read().decode("utf-8", "replace")[:500]
+            raise RuntimeError(f"llama-server answered {e.code}: {detail}") from None
         usage, choice = d.get("usage") or {}, d["choices"][0]
         reply = parse_message(choice["message"])
         reply.finish = choice.get("finish_reason")

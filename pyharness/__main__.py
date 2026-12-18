@@ -4,6 +4,7 @@ With a task (as an argument, or piped on stdin) it runs headless; without one
 it starts a chat. Exit code: 0 done, 2 --max-steps hit, 1 error.
 """
 import argparse
+import importlib
 import json
 import os
 import sys
@@ -45,6 +46,10 @@ def headless(config, task):
 
 
 def chat(config):
+    try:   # line editing for input(): backspace then removes whole characters, not bytes
+        importlib.import_module("readline")
+    except ImportError:
+        pass
     agent = Agent(config, interactive=True)
     while True:
         try:
