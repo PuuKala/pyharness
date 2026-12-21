@@ -1,6 +1,6 @@
 # pyharness
 
-A small agent runner for local models served by [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server`. The model gets one tool, a persistent Python interpreter, and works in one folder until the task is done.
+A small agent runner for local models served by [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server`, with [OpenRouter](https://openrouter.ai) as an optional fallback. The model gets one tool, a persistent Python interpreter, and works in one folder until the task is done. It can also run in the background as a systemd service, working through a folder of tickets.
 
 It is built for small machines and long unattended runs: no dependencies beyond Python's standard library, a system prompt of a few hundred tokens, a sandbox by default, and context management that keeps a 64k-token window usable for long tasks.
 
@@ -22,6 +22,7 @@ python3 dist/pyharness.pyz --url http://192.168.1.10:8080 -C ~/project "Add test
 |---|---|---|
 | **Headless** | a task as an argument, or piped on stdin | progress streams to stderr, the final answer to stdout |
 | **Chat** | no task | everything streams to the terminal; type messages at `>` |
+| **Ticket runner** | `--board <folder>` | works through the ticket board until stopped; see below |
 
 Headless exit codes: `0` done, `2` the `--max-steps` limit was hit, `1` error.
 
@@ -31,7 +32,7 @@ In chat, `/xhigh <message>` (or `/off`, `/low`, `/high`) runs one turn at anothe
 
 | Option | Default | |
 |---|---|---|
-| `--url` | `$LLAMA_URL` or `http://127.0.0.1:8080` | llama-server address |
+| `--url` | `$LLAMA_URL` or `http://127.0.0.1:8080` | a model provider; repeat for fallbacks (see Providers) |
 | `-C`, `--dir` | current folder | the folder the agent works in |
 | `--reasoning` | `low` | `off`, `low`, `high` or `xhigh` |
 | `--max-out` | `8192` | max tokens per reply, thinking included; also the summary's size limit |
@@ -40,6 +41,80 @@ In chat, `/xhigh <message>` (or `/off`, `/low`, `/high`) runs one turn at anothe
 | `--yolo` | off | no sandbox |
 | `--template-kwargs` | | extra JSON passed as `chat_template_kwargs` |
 | `--log` | | append the full transcript as JSON lines, including warnings, notices and summaries |
+
+Arguments can also come from a file, one per line: `pyharness.pyz @runner.args`.
+
+## Providers
+
+`--url` takes a llama-server address or `openrouter:<model id>`, with the key in `$OPENROUTER_API_KEY`. Give several and each request goes to the first one that answers:
+
+```bash
+export OPENROUTER_API_KEY=sk-or-...
+python3 pyharness.pyz --url http://192.168.1.10:8080 --url openrouter:qwen/qwen4-35b-a3b:free "task"
+```
+
+- A provider that can't be reached is skipped for 5 minutes, then tried again, so work returns to the local server once it's back.
+- A rate limit (HTTP 429) is waited out, using the server's `Retry-After`, for up to 15 minutes before moving on.
+- If none answers, a headless task or chat turn fails with an error; the ticket runner pauses the ticket instead.
+- For OpenRouter the request uses its own parameter names: `reasoning.effort` (`xhigh` becomes `high`, `off` disables reasoning), `repetition_penalty`, no llama.cpp template settings. The model must support tool calling.
+- The context budget uses the smallest context among the providers.
+
+OpenRouter's free models (ids ending in `:free`) allow 20 requests a minute and 50 a day, or 1,000 a day once you've bought $10 of credits; failed requests count too. Each agent step is one request, so 50 a day covers only a ticket or two: enough to bridge a short outage, not to replace the local server.
+
+## Ticket runner
+
+With `--board tickets`, pyharness works through a kanban board inside the working folder, test-first:
+
+```
+tickets/TODO/      new tickets: one Markdown file each, named so they sort in priority order (001-..., 002-...)
+tickets/Testing/   tests being written for the ticket, before any implementation
+tickets/Doing/     the implementation, until the tests pass
+tickets/Done/
+tickets/Failed/
+```
+
+A runner always finishes work in progress first: it picks from Doing, then Testing, then TODO, by file name within a stage.
+
+**One stage, one attempt at a time.** Each attempt is a fresh agent with a fresh interpreter. It gets the ticket file, which also holds the agent's notes (under `## Notes`, which it maintains) and a `## Runner log` the runner appends after every attempt: when, which runner and model, the result, the agent's summary, and the end of the test output if the check failed. So the Doing stage knows what the Testing stage wrote, and a retry knows why the last attempt failed.
+
+**When a stage is done.** The agent must end with `RESULT: done` (or `RESULT: failed: <reason>`). With `--test-cmd`, the runner also runs that command in the sandbox: after Testing it must *fail* (the tests exist and nothing is implemented yet), after Doing it must *pass*. A stage that fails `--retries` times (default 3) sends the ticket to Failed. An attempt that couldn't reach any model doesn't count.
+
+**Git.** If the working folder is a git repository, the runner commits everything after each finished stage, e.g. `001-login: Testing done`. Git hooks are disabled for these commits, because the agent can write to `.git` and a hook would run outside the sandbox. `--no-git` turns this off.
+
+**Several runners.** A ticket is being worked on exactly while its lock file in `tickets/.locks/` is locked. Locks belong to the runner process, so a stopped or crashed runner frees its ticket at once, and the next runner resumes it from its stage. Any number of runners on one machine can share a board, e.g. one on the local model and one on OpenRouter. Note that they also share the working folder, so two tickets touching the same files can get in each other's way.
+
+`--status` shows the board and who is working on what:
+
+```
+$ python3 pyharness.pyz -C ~/workspace --board tickets --status
+TODO (2)
+  003-export.md
+  004-docs.md
+Testing (0)
+Doing (1)
+  002-login.md   <- local pid 812 since 2026-12-21 21:04:11
+...
+```
+
+### As a systemd service
+
+`systemd/` has a template unit; each instance is one runner, configured by an arguments file.
+
+```bash
+python3 build.py
+sudo mkdir -p /opt/pyharness /etc/pyharness
+sudo cp dist/pyharness.pyz /opt/pyharness/
+sudo cp systemd/pyharness@.service /etc/systemd/system/
+sudo cp systemd/example.args /etc/pyharness/local.args     # edit: workspace, URLs, test command
+sudo cp systemd/example.env /etc/pyharness/local.env       # only for OpenRouter: the API key
+sudo chmod 600 /etc/pyharness/local.env
+sudo useradd --system --create-home pyharness              # or set User= in the unit to your account
+sudo systemctl daemon-reload
+sudo systemctl enable --now pyharness@local
+journalctl -u pyharness@local -f
+```
+
+A second runner is another args file and `systemctl enable --now pyharness@cloud`. Stopping a runner (`systemctl stop`) ends its current attempt; the ticket stays in its stage and is resumed later. The test command runs inside the sandbox, so whatever it needs (e.g. pytest) must be installed system-wide.
 
 ## How it works
 
@@ -72,9 +147,13 @@ pyharness/
   worker.py     the interpreter itself (runs inside the sandbox)
   context.py    the conversation, context budget and compression
   prompts.py    every text the model sees
+  board.py      the ticket board: stage folders and locks
+  runner.py     the ticket runner: stages, checks, retries, git
 tests/
   fake_server.py   a scripted stand-in for llama-server
   test_harness.py  behaviour tests, run through the command line
+  test_runner.py   ticket runner and provider tests
+systemd/        unit file and example configuration for background runners
 build.py        bundles the package into dist/pyharness.pyz
 ```
 
@@ -93,4 +172,4 @@ The tests run the harness as a subprocess against a fake server, so they need no
 
 - Linux (the interpreter uses `select` on pipes, and the sandbox needs bubblewrap). WSL works.
 - Python 3.9 or later.
-- A `llama-server` with a chat template that supports tools (`--jinja`, the default in current builds).
+- A `llama-server` with a chat template that supports tools (`--jinja`, the default in current builds), and/or an OpenRouter key.

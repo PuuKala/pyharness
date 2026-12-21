@@ -1,0 +1,26 @@
+# pyharness ticket runner, one instance per runner:
+#   /etc/pyharness/<name>.args   the runner's arguments, one per line
+#   /etc/pyharness/<name>.env    optional: OPENROUTER_API_KEY=... (chmod 600)
+# then: sudo systemctl enable --now pyharness@<name>
+# Logs: journalctl -u pyharness@<name> -f
+
+[Unit]
+Description=pyharness ticket runner (%i)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+# The account the agent works as. It needs write access to the workspace.
+User=pyharness
+EnvironmentFile=-/etc/pyharness/%i.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /opt/pyharness/pyharness.pyz @/etc/pyharness/%i.args
+# SIGINT lets the runner stop cleanly; its ticket stays in its stage for the next start.
+KillSignal=SIGINT
+TimeoutStopSec=30
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

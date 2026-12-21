@@ -8,7 +8,9 @@ for every chat request with the parsed JSON body and returns a dict:
 
 Missing keys get defaults. Streaming requests are answered as SSE in small
 pieces, the way llama-server sends them; others as one JSON response.
-Every request body is kept in `server.requests`.
+{"status": 429, "headers": {...}} answers with that HTTP error instead.
+Every request body is kept in `server.requests`, its headers in `server.headers`.
+GET .../props answers like llama-server, GET .../models like OpenRouter.
 """
 import json
 import threading
@@ -48,19 +50,32 @@ def usage(reply):
 
 class FakeServer:
     def __init__(self, respond, n_ctx=65536):
-        self.respond, self.n_ctx, self.requests = respond, n_ctx, []
+        self.respond, self.n_ctx, self.requests, self.headers = respond, n_ctx, [], []
+        self.models = {}  # OpenRouter-style model id -> context_length
         self.state = {}   # free for the test's respond function
         server = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
-                body = json.dumps({"default_generation_settings": {"n_ctx": server.n_ctx}}).encode()
+                if self.path.endswith("/models"):
+                    body = json.dumps({"data": [{"id": k, "context_length": v}
+                                                for k, v in server.models.items()]}).encode()
+                else:
+                    body = json.dumps({"default_generation_settings": {"n_ctx": server.n_ctx}}).encode()
                 self.send_response(200); self.end_headers(); self.wfile.write(body)
 
             def do_POST(self):
                 req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 server.requests.append(req)
+                server.headers.append(dict(self.headers))
                 reply = server.respond(req, server)
+                if reply.get("status"):
+                    self.send_response(reply["status"])
+                    for k, v in (reply.get("headers") or {}).items():
+                        self.send_header(k, v)
+                    self.end_headers()
+                    self.wfile.write(b'{"error": {"message": "fake error"}}')
+                    return
                 if req.get("stream"):
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")

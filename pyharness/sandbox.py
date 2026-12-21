@@ -35,6 +35,21 @@ def sandbox_command(workdir, python):
     return cmd
 
 
+def run_command(config, command, timeout):
+    """Run a shell command in the working folder, sandboxed unless --yolo.
+    Returns (exit code, output); exit code None means it timed out."""
+    workdir = os.path.realpath(config.workdir)
+    cmd = ["sh", "-c", command]
+    if not config.yolo:
+        cmd = sandbox_command(workdir, os.path.realpath(sys.executable)) + cmd
+    try:
+        p = subprocess.run(cmd, cwd=workdir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           stdin=subprocess.DEVNULL, timeout=timeout)
+        return p.returncode, p.stdout.decode("utf-8", "replace")
+    except subprocess.TimeoutExpired as e:
+        return None, (e.stdout or b"").decode("utf-8", "replace")
+
+
 class Interpreter:
     def __init__(self, config):
         self.workdir = os.path.realpath(config.workdir)
@@ -50,6 +65,11 @@ class Interpreter:
             cmd = sandbox_command(self.workdir, python) + cmd
         self.proc = subprocess.Popen(cmd, cwd=self.workdir, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, text=True)
+
+    def close(self):
+        if self.proc.poll() is None:
+            self.proc.kill()
+            self.proc.wait()
 
     def restart(self):
         self.proc.kill()

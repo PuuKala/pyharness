@@ -9,7 +9,7 @@ EFFORTS = ("off", "low", "high", "xhigh")
 @dataclass
 class Config:
     # From the command line
-    url: str = "http://127.0.0.1:8080"
+    urls: list = field(default_factory=lambda: ["http://127.0.0.1:8080"])   # providers, in order
     workdir: str = "."
     yolo: bool = False              # no sandbox
     effort: str = "low"             # one of EFFORTS
@@ -34,3 +34,13 @@ class Config:
     tail_steps: int = 4             # recent steps kept verbatim...
     tail_share: float = 0.15        # ...within this share of the context
     min_ctx_factor: int = 6         # refuse to run if ctx < this * max_out
+
+    # Ticket runner (--board)
+    board: str | None = None        # ticket folder, relative to workdir
+    test_cmd: str | None = None     # run in the sandbox to check Testing (must fail) and Doing (must pass)
+    test_timeout: int = 600         # seconds
+    retries: int = 3                # attempts per stage before a ticket goes to Failed
+    git: bool = True                # commit after each finished stage, if workdir is a git repo
+    runner_id: str = ""             # shown in locks and ticket logs
+    poll: int = 60                  # seconds between looks at an empty board
+    once: bool = False              # stop when no ticket is left instead of waiting

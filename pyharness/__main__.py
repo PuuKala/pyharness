@@ -1,7 +1,8 @@
 """Command line: `python3 -m pyharness` or `python3 pyharness.pyz`.
 
 With a task (as an argument, or piped on stdin) it runs headless; without one
-it starts a chat. Exit code: 0 done, 2 --max-steps hit, 1 error.
+it starts a chat; with --board it works through a ticket board until stopped.
+Exit code: 0 done, 2 --max-steps hit, 1 error.
 """
 import argparse
 import importlib
@@ -15,11 +16,14 @@ from .display import log
 
 
 def parse_args(argv=None):
-    p = argparse.ArgumentParser(prog="pyharness",
-                                description="Python-only agent runner for llama-server")
+    p = argparse.ArgumentParser(prog="pyharness", fromfile_prefix_chars="@",
+                                description="Python-only agent runner for llama-server",
+                                epilog="@FILE reads arguments from FILE, one per line (used by the systemd unit).")
     p.add_argument("task", nargs="?", help="task to run headless (or pipe it on stdin); omit for chat")
-    p.add_argument("--url", default=os.environ.get("LLAMA_URL", Config.url),
-                   help="llama-server address (default: $LLAMA_URL or %(default)s)")
+    p.add_argument("--url", action="append",
+                   help="a model provider: a llama-server address, or openrouter:<model id> (key from "
+                        "$OPENROUTER_API_KEY). Repeat for fallbacks, tried in order. "
+                        "Default: $LLAMA_URL or http://127.0.0.1:8080")
     p.add_argument("-C", "--dir", default=".", help="working folder (default: current)")
     p.add_argument("--yolo", action="store_true", help="no sandbox: full filesystem and network")
     p.add_argument("--reasoning", choices=EFFORTS, default=Config.effort, help="reasoning effort (default low)")
@@ -29,11 +33,24 @@ def parse_args(argv=None):
     p.add_argument("--ctx", type=int, help="context size in tokens (default: ask the server)")
     p.add_argument("--template-kwargs", help="extra JSON for chat_template_kwargs")
     p.add_argument("--log", help="append the transcript as JSON lines to this file")
+    r = p.add_argument_group("ticket runner")
+    r.add_argument("--board", help="work through the ticket board in this folder (inside -C) until stopped")
+    r.add_argument("--status", action="store_true", help="show the board and who works on what, then exit")
+    r.add_argument("--test-cmd", help="shell command that must fail after Testing and pass after Doing")
+    r.add_argument("--retries", type=int, default=Config.retries,
+                   help="failed attempts per stage before a ticket goes to Failed (default %(default)s)")
+    r.add_argument("--no-git", action="store_true", help="don't commit after each stage")
+    r.add_argument("--runner-id", default="", help="name in locks and ticket logs (default: host-pid)")
+    r.add_argument("--poll", type=int, default=Config.poll,
+                   help="seconds to wait when the board is empty or no model answers (default %(default)s)")
+    r.add_argument("--once", action="store_true", help="stop when no ticket is left instead of waiting")
     a = p.parse_args(argv)
-    config = Config(url=a.url, workdir=a.dir, yolo=a.yolo, effort=a.reasoning, max_out=a.max_out,
+    urls = a.url or [os.environ.get("LLAMA_URL", "http://127.0.0.1:8080")]
+    config = Config(urls=urls, workdir=a.dir, board=a.board, test_cmd=a.test_cmd, retries=a.retries,
+                    git=not a.no_git, runner_id=a.runner_id, poll=a.poll, once=a.once, yolo=a.yolo, effort=a.reasoning, max_out=a.max_out,
                     max_steps=a.max_steps, ctx=a.ctx, log_path=a.log,
                     template_kwargs=json.loads(a.template_kwargs) if a.template_kwargs else {})
-    return config, a.task
+    return config, a.task, a.status
 
 
 def headless(config, task):
@@ -72,7 +89,19 @@ def chat(config):
 
 
 def main(argv=None):
-    config, task = parse_args(argv)
+    config, task, status = parse_args(argv)
+    if config.board:
+        board_root = os.path.join(config.workdir, config.board)
+        if status:
+            from .board import Board
+            print(Board(board_root).status())
+            return
+        from .runner import Runner
+        try:
+            Runner(config).run()
+        except KeyboardInterrupt:
+            log("[runner stopped]")
+        return
     task = task or ("" if sys.stdin.isatty() else sys.stdin.read().strip())
     if task:
         headless(config, task)
