@@ -86,7 +86,12 @@ class FakeServer:
 
     def conversation_requests(self):
         """Requests from the agent loop (not summary calls)."""
-        return [r for r in self.requests if r.get("tools")]
+        return [r for r in self.requests if not is_summary_request(r)]
 
     def summary_requests(self):
-        return [r for r in self.requests if not r.get("tools")]
+        return [r for r in self.requests if is_summary_request(r)]
+
+
+def is_summary_request(req):
+    last = req["messages"][-1]
+    return last["role"] == "user" and last["content"].startswith("[Harness: summary request]")

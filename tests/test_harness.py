@@ -15,7 +15,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-from fake_server import FakeServer, call, xml_call  # noqa: E402
+from fake_server import FakeServer, call, is_summary_request, xml_call  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HARNESS = shlex.split(os.environ.get("HARNESS", f"{shlex.quote(sys.executable)} -m pyharness"))
@@ -170,7 +170,7 @@ class Requests(HarnessTest):
 
 def growing_steps(req, server):
     """14 steps whose prompt size follows the conversation, like a real server."""
-    if not req.get("tools"):
+    if is_summary_request(req):
         return {"content": "## Goal\ng\n## Done\nd\n## Facts\nf\n## Interpreter state\ns\n## Next\nn"}
     n = server.state["steps"] = server.state.get("steps", 0) + 1
     if n > 14:
@@ -196,16 +196,41 @@ class Compression(HarnessTest):
                   if "Context is filling up (~" in (m.get("content") or "")]
         self.assertTrue(warned)
 
-    def test_summary_sees_real_interpreter_state_and_no_thinking(self):
+    def test_summary_request_continues_the_conversation(self):
+        # The summary request must start with exactly the previous request's
+        # messages, with the same tools and template kwargs, so the cache matches.
         self.run_harness(growing_steps, "--max-out", "1000", n_ctx=7000)
-        prompt = self.server.summary_requests()[0]["messages"][0]["content"]
-        self.assertIn("actually defined now", prompt)
-        self.assertIn("counter: int = 1", prompt)
-        self.assertEqual(self.server.summary_requests()[0]["chat_template_kwargs"], {"enable_thinking": False})
+        summary = self.server.summary_requests()[0]
+        before = [r for r in self.server.requests[:self.server.requests.index(summary)]][-1]
+        n = len(before["messages"])
+        self.assertEqual(summary["messages"][:n], before["messages"])
+        self.assertEqual(summary["chat_template_kwargs"], before["chat_template_kwargs"])
+        self.assertEqual(summary["tools"], before["tools"])
+        self.assertEqual(summary["tool_choice"], "none")
+
+    def test_summary_request_names_the_kept_steps_and_real_state(self):
+        self.run_harness(growing_steps, "--max-out", "1000", n_ctx=7000)
+        ask = self.server.summary_requests()[0]["messages"][-1]["content"]
+        self.assertIn("starting with the one that ran `print('z' * 900)`", ask)
+        self.assertIn("don't list their work as still to do", ask)
+        self.assertIn("counter: int = 1", ask)
+
+    def test_agent_is_told_after_compression(self):
+        self.run_harness(growing_steps, "--max-out", "1000", n_ctx=7000)
+        told = [m for m in self.server.conversation_requests()[-1]["messages"]
+                if m["role"] == "tool" and "[Context compressed:" in m["content"]]
+        self.assertEqual(len(told), 1)
+
+    def test_warnings_and_notices_are_logged(self):
+        log = os.path.join(self.workdir, "run.jsonl")
+        self.run_harness(growing_steps, "--max-out", "1000", "--log", log, n_ctx=7000)
+        notes = [n for line in open(log) for n in json.loads(line).get("notes", [])]
+        self.assertTrue(any(n.startswith("[Context is filling up") for n in notes), notes)
+        self.assertTrue(any(n.startswith("[Context compressed") for n in notes), notes)
 
     def test_unusable_summary_falls_back_to_dropping(self):
         def respond(req, server):
-            if not req.get("tools"):
+            if is_summary_request(req):
                 return {"content": "```python\nnot a summary\n```"}
             return growing_steps(req, server)
         r = self.run_harness(respond, "--max-out", "1000", n_ctx=7000)

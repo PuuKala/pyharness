@@ -108,9 +108,11 @@ class Agent:
     def _after_step(self, notes=()):
         self.conversation.after_step(notes, self._summarize, self.interpreter.state)
 
-    def _summarize(self, prompt):
-        """The summary call: a fresh one-message request, no thinking, no tools."""
-        return self.client.chat([{"role": "user", "content": prompt}], "off", tools=False)
+    def _summarize(self, messages):
+        """The summary call: the conversation plus the summary request, with the
+        same tools and effort as every other turn so the server's cache matches.
+        It streams to stderr, so a watcher sees the summary being written."""
+        return self.client.chat(messages, self.effort, tool_choice="none", stream_to=sys.stderr)
 
     @staticmethod
     def _assistant_message(reply):

@@ -33,5 +33,4 @@ class Config:
     # Compression
     tail_steps: int = 4             # recent steps kept verbatim...
     tail_share: float = 0.15        # ...within this share of the context
-    summary_output_chars: int = 1500   # chars of each old output the summariser sees
     min_ctx_factor: int = 6         # refuse to run if ctx < this * max_out

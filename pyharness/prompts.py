@@ -41,20 +41,28 @@ CRASHED = "[interpreter crashed and was restarted, variables lost]"
 
 # -- compression ---------------------------------------------------------------
 
-SUMMARY_PROMPT = """Below is the older part of an agent's work on a task. It is about to be removed from the agent's context. {what}
-Write the summary that will replace it, with exactly these sections:
+# Sent as the last user message of the conversation itself, so the request
+# shares its whole prefix with the previous one and the server's cache is reused.
+SUMMARY_MARK = "[Harness: summary request]"
+SUMMARY_REQUEST = SUMMARY_MARK + """ The context is nearly full. The older part of this conversation will now be replaced by a summary, which you write in this reply. Do not call a tool.
+{keep} The system prompt and the task also stay word for word.
+{previous}Write the summary with exactly these sections:
 ## Goal
 ## Done
 ## Facts (file paths, names, values, errors, decisions)
 ## Interpreter state (variables and imports still defined)
 ## Next
 Keep everything needed to continue; drop anything that isn't. Write no code block.
-
-{transcript}"""
-SUMMARY_TASK = "The task (kept separately, word for word) is:\n{task}\n"
-SUMMARY_PREVIOUS = "Update this previous summary with what happened since:\n{summary}\n"
-SUMMARY_STATE = "Use this for the Interpreter state section; it is what is actually defined now:\n{state}\n"
+{state}"""
+SUMMARY_KEEP = ("Your last {n} steps, starting with the one that ran `{first}`, stay word for word after the summary, "
+                "so summarise only what came before them, and don't list their work as still to do.")
+SUMMARY_KEEP_PLAIN = ("Your last {n} steps stay word for word after the summary, so summarise only what came "
+                      "before them, and don't list their work as still to do.")
+SUMMARY_PREVIOUS = "The earlier \"Summary of the work so far\" above will be replaced too: fold it into the new one.\n"
+SUMMARY_STATE = "What is actually defined in the interpreter now (use it for the Interpreter state section):\n{state}\n"
 SUMMARY_HEADER = "Summary of the work so far:\n{summary}"
 SUMMARY_ACK = "Working on it."   # keeps user/assistant turns alternating after a pinned task
 SUMMARY_DROPPED = "\n\n[{n} later messages were dropped without summary; check NOTES.md]"
 SUMMARY_EMPTY_GOAL = "## Goal\n(see the task)"
+COMPRESSED = ("[Context compressed: older messages were just replaced by the \"Summary of the work so far\" "
+              "above. Steps after it are unchanged. Check NOTES.md if a detail you need is gone.]")

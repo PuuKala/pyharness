@@ -39,7 +39,7 @@ In chat, `/xhigh <message>` (or `/off`, `/low`, `/high`) runs one turn at anothe
 | `--ctx` | asked from the server | context size in tokens |
 | `--yolo` | off | no sandbox |
 | `--template-kwargs` | | extra JSON passed as `chat_template_kwargs` |
-| `--log` | | append the full transcript as JSON lines |
+| `--log` | | append the full transcript as JSON lines, including warnings, notices and summaries |
 
 ## How it works
 
@@ -53,7 +53,9 @@ In chat, `/xhigh <message>` (or `/off`, `/low`, `/high`) runs one turn at anothe
 - when less than 4×M of the context is left, the agent is told the older messages will be summarised in 2 steps and to save what it needs to `NOTES.md`;
 - after those 2 steps, or at once if less than 2×M is left, one compression pass runs, so at least M is always free for the summary.
 
-**Compression** keeps the system prompt and the headless task word for word, and the most recent steps verbatim (up to 4, within 15% of the context). Everything older becomes one running summary with fixed sections (Goal, Done, Facts, Interpreter state, Next), updated on each pass. The summariser is given the interpreter's real variables, so that section is accurate. If the summary comes back unusable, the old steps are dropped instead.
+**Compression** keeps the system prompt and the headless task word for word, and the most recent steps verbatim (up to 4, within 15% of the context). Everything older becomes one running summary with fixed sections (Goal, Done, Facts, Interpreter state, Next), updated on each pass.
+
+The model writes the summary as one more turn of the same conversation: the request is the conversation exactly as last sent, plus a summary instruction at the end. llama-server can then reuse its cache instead of processing the whole context again, which on slow hardware is the difference between minutes and half an hour. The instruction names the steps that will be kept, so they aren't summarised as unfinished work, and lists the interpreter's real variables for the Interpreter state section. If the summary comes back unusable, the old steps are dropped instead. On its next tool result the agent is told that compression just happened.
 
 **NOTES.md.** The agent keeps notes in the working folder. They survive compression, and running the same task again after an interruption picks up from them.
 

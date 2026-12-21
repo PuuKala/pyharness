@@ -11,6 +11,11 @@ task when headless) and the most recent steps (up to tail_steps, within
 tail_share of the context, always at least the latest). Everything between
 them is folded into one running summary, updated on each pass. If the summary
 comes back unusable, the old steps are dropped instead.
+
+The model writes the summary as one more turn of the same conversation: the
+request is the conversation exactly as last sent plus a summary instruction,
+so llama-server reuses its cache instead of processing the context again.
+Afterwards the agent is told, on its next tool result, that this happened.
 """
 import json
 import time
@@ -86,7 +91,8 @@ class Conversation:
             if self.countdown is not None:
                 self.countdown -= 1
             if left < self.config.compress_at * m or self.countdown == 0:
-                self.compress(summarize, interpreter_state)
+                if self.compress(summarize, interpreter_state):
+                    notes.append(prompts.COMPRESSED)
                 left = self.n_ctx - self.tokens(self.messages)
             if self.countdown is None and left < self.config.warn_at * m:
                 self.countdown = self.config.warn_steps
@@ -96,8 +102,10 @@ class Conversation:
             last = self.messages[-1]
             if last["role"] in ("user", "tool"):
                 last["content"] += "\n" + "\n".join(notes)
+                self._log({"notes": notes, "appended_to": last["role"]})
             else:   # the step ended with an answer: tell the agent next turn
                 self.pending_notes = notes
+                self._log({"notes": notes, "appended_to": "next user message"})
 
     def _tokens_since_reply(self):
         """Tokens added after the last assistant message (tool results, notes):
@@ -112,41 +120,49 @@ class Conversation:
     # -- compression --------------------------------------------------------
 
     def compress(self, summarize, interpreter_state):
+        """Replace everything between the pinned messages and the recent tail
+        with a summary. Returns True if anything was compressed."""
         self.countdown = None
         start, split = self._body_start(), self._tail_start()
         if split <= start:
-            return
+            return False
         old, tail = self.messages[start:split], self.messages[split:]
-        self._shrink_tail(tail)
+        log(f"[compressing {len(old)} messages; the summary streams below]")
 
-        summary = self._summarize(old, summarize, interpreter_state)
+        summary = self._summarize(tail, summarize, interpreter_state)
         if summary is None:   # a bad summary is worse than a blunt cut
             summary = (self.summary or prompts.SUMMARY_EMPTY_GOAL) + prompts.SUMMARY_DROPPED.format(n=len(old))
             log("[summary unusable; dropped old steps instead]")
+        self._shrink_tail(tail)   # only now: changing it earlier would break the cache match
         self.summary = summary
         self.messages = [*self.messages[:self.pinned], *self._summary_block(), *tail]
         log(f"[compressed {len(old)} messages; kept {len(tail)} verbatim]")
-        self._log({"compressed": len(old), "summary": summary})
+        self._log({"compressed": len(old), "kept": len(tail), "summary": summary})
+        return True
 
-    def _summarize(self, old, summarize, interpreter_state):
-        """The new summary text, or None if the model's answer is unusable."""
-        what = ""
-        task = [m["content"] for m in self.messages[1:self.pinned] if m["role"] == "user"]
-        if task:
-            what += prompts.SUMMARY_TASK.format(task=task[0])
-        if self.summary is not None:
-            what += prompts.SUMMARY_PREVIOUS.format(summary=self.summary)
+    def _summarize(self, tail, summarize, interpreter_state):
+        """Ask the model for the new summary as the next turn of this very
+        conversation. Returns its text, or None if the answer is unusable."""
+        steps = [m for m in tail if m["role"] == "assistant"]
+        first = ""
+        for c in steps[0].get("tool_calls", []) if steps else []:
+            code = json.loads(c["function"]["arguments"]).get("code", "").strip()
+            first = code.splitlines()[0][:100] if code else ""
+            break
+        keep = prompts.SUMMARY_KEEP.format(n=len(steps), first=first) if first else \
+            prompts.SUMMARY_KEEP_PLAIN.format(n=len(steps))
         state = interpreter_state()
-        if state:
-            what += prompts.SUMMARY_STATE.format(state=cut(state, 3000))
-        prompt = prompts.SUMMARY_PROMPT.format(what=what, transcript=self._transcript(old))
+        request = prompts.SUMMARY_REQUEST.format(
+            keep=keep,
+            previous=prompts.SUMMARY_PREVIOUS if self.summary is not None else "",
+            state=prompts.SUMMARY_STATE.format(state=cut(state, 3000)) if state else "")
         try:
-            reply = summarize(prompt)
+            reply = summarize([*self.messages, {"role": "user", "content": request}])
         except Exception as e:
             log(f"[summary request failed: {e}]")
             return None
         text = reply.content
-        if reply.finish == "length" or not text or "```" in text or "## Goal" not in text:
+        if reply.calls or reply.finish == "length" or not text or "```" in text or "## Goal" not in text:
             return None
         return text
 
@@ -191,21 +207,6 @@ class Conversation:
             m.pop("reasoning_content", None)
             if m["role"] == "tool":
                 m["content"] = cut(m["content"], int(budget / self.tok_per_char / 2))
-
-    def _transcript(self, messages):
-        """Messages as plain text for the summariser: no thinking, outputs shortened."""
-        parts = []
-        for m in messages:
-            if m["role"] == "user":
-                parts.append(f"USER:\n{m['content']}")
-            elif m["role"] == "assistant":
-                if m.get("content"):
-                    parts.append(f"AGENT:\n{m['content']}")
-                for c in m.get("tool_calls", []):
-                    parts.append(f"AGENT RAN:\n{json.loads(c['function']['arguments']).get('code', '')}")
-            elif m["role"] == "tool":
-                parts.append(f"OUTPUT:\n{cut(m['content'], self.config.summary_output_chars)}")
-        return "\n\n".join(parts)
 
     def _log(self, record):
         if self.log_file:
