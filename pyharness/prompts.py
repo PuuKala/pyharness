@@ -78,6 +78,8 @@ NOTES_RULE_TICKET = ("Keep your notes in the ticket file {ticket}, under a \"## 
                      "stays, and the next stage reads it. Don't move or rename ticket files, and don't touch other "
                      "tickets: the runner does that.")
 
+NOTES_RULE_GIT = " Don't commit: the runner does that, and .git is read-only for you."
+
 TICKET_TASK = """Work on this ticket from the board. Stage: {stage}.
 Ticket file: {path}
 

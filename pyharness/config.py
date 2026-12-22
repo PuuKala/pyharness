@@ -41,6 +41,8 @@ class Config:
     test_timeout: int = 600         # seconds
     retries: int = 3                # attempts per stage before a ticket goes to Failed
     git: bool = True                # commit after each finished stage, if workdir is a git repo
+    pull: bool = False              # pull new commits between tickets; .git is then read-only for the agent
+    push: str | None = None         # the one branch the runner may push its commits to
     runner_id: str = ""             # shown in locks and ticket logs
     poll: int = 60                  # seconds between looks at an empty board
     once: bool = False              # stop when no ticket is left instead of waiting

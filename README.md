@@ -89,6 +89,16 @@ Or `python3 -m pytest -q`, `godot --headless ...`, `make test`; several lines an
 
 **Git.** If the working folder is a git repository, the runner commits everything after each finished stage, e.g. `001-login: Testing done`. Git hooks are disabled for these commits, because the agent can write to `.git` and a hook would run outside the sandbox. `--no-git` turns this off.
 
+**Working with a remote.** With `--pull`, the runner pulls the current branch before it looks for a ticket: every `--poll` seconds while idle, and between tickets. So a ticket committed to `TODO/` elsewhere and pushed gets picked up by itself. Its own unpushed commits are rebased on top of the new ones.
+
+With `--push <branch>` as well, it pushes after each finished stage. It pushes only while that branch is checked out, only to the same branch on the remote, and never with force. Without `--push`, its commits stay local. Give the runner a branch of its own, commit tickets to that branch, and merge the results yourself.
+
+- It doesn't pull while a ticket is in progress, while another runner is working, or while there are uncommitted changes.
+- If a push is rejected because the remote has new commits, it is tried again after the next pull.
+- If its commits conflict with the new ones, it puts everything back, logs it, keeps working on the tickets it has and tries again later. Resolve it by hand: `git pull --rebase`.
+- `.git` is read-only for the agent, because the runner's git runs outside the sandbox with network access and your credentials, and would run commands named in `.git/config`. If several runners share the folder, give all of them `--pull`.
+- The account needs its own access to the remote that works without a prompt, e.g. a deploy key (with write access for `--push`).
+
 **Several runners.** A ticket is being worked on exactly while its lock file in `tickets/.locks/` is locked. Locks belong to the runner process, so a stopped or crashed runner frees its ticket at once, and the next runner resumes it from its stage. Any number of runners on one machine can share a board, e.g. one on the local model and one on OpenRouter. Note that they also share the working folder, so two tickets touching the same files can get in each other's way.
 
 `--status` shows the board and who is working on what:
@@ -157,6 +167,7 @@ pyharness/
   prompts.py    every text the model sees
   board.py      the ticket board: stage folders and locks
   runner.py     the ticket runner: stages, checks, retries, git
+  sync.py       pulling and pushing (--pull, --push)
 tests/
   fake_server.py   a scripted stand-in for llama-server
   test_harness.py  behaviour tests, run through the command line

@@ -25,6 +25,7 @@ from .board import Board
 from .client import Client, ProviderError
 from .display import log
 from .sandbox import run_command
+from .sync import Sync
 from .util import cut
 
 RESULT = re.compile(r"RESULT:\s*(done|failed)\b:?\s*(.*)", re.I)
@@ -37,27 +38,38 @@ class Runner:
         self.workdir = os.path.realpath(config.workdir)
         self.board = Board(os.path.join(self.workdir, config.board))
         self.id = config.runner_id or f"{socket.gethostname()}-{os.getpid()}"
+        self.remote = Sync(self.workdir, config.push) if config.pull else None
         self.n_ctx = config.ctx or Client(config).context_size()
 
     def run(self):
         log(f"[runner {self.id} | board {self.board.root}]")
         while True:
-            ticket = self.board.claim(self.id)
-            if ticket is None:
+            self.sync()
+            with self.board.in_use():
+                ticket = self.board.claim(self.id)
+                paused = False
+                if ticket is not None:
+                    try:
+                        paused = self.work(ticket)
+                    finally:
+                        ticket.release()
+            if ticket is None and self.config.once:
+                log("[board empty: nothing to do]")
+                return
+            if ticket is None or paused:
                 if self.config.once:
-                    log("[board empty: nothing to do]")
                     return
                 time.sleep(self.config.poll)
-                continue
-            paused = False
-            try:
-                paused = self.work(ticket)
-            finally:
-                ticket.release()
-            if paused:
-                if self.config.once:
-                    return
-                time.sleep(self.config.poll)
+
+    def sync(self):
+        """Pull, then push what is still unpushed, unless another runner is working in the folder."""
+        if self.remote is None:
+            return
+        with self.board.idle() as free:
+            if free:
+                if self.remote.pull():
+                    self.board.make_folders()
+                self.remote.push()
 
     def work(self, ticket):
         """Take a ticket as far as it goes. Returns True if paused for lack of a model."""
@@ -94,7 +106,8 @@ class Runner:
             instructions=prompts.STAGE_INSTRUCTIONS[stage],
             test_rule=prompts.TEST_RULE.format(cmd=cmd, expect=prompts.TEST_EXPECT[stage],
                                               file=self.config.test_file) if cmd else "")
-        agent = Agent(self.config, notes_rule=prompts.NOTES_RULE_TICKET.format(ticket=rel), n_ctx=self.n_ctx)
+        notes_rule = prompts.NOTES_RULE_TICKET.format(ticket=rel) + (prompts.NOTES_RULE_GIT if self.config.pull else "")
+        agent = Agent(self.config, notes_rule=notes_rule, n_ctx=self.n_ctx)
         try:
             finished = agent.run_task(task, pin=True)
         except ProviderError as e:
@@ -175,6 +188,8 @@ class Runner:
             done = add.returncode == 0 and subprocess.run(
                 [*git, "commit", "-q", "--no-verify", "-m", message], capture_output=True, text=True)
             if done and (done.returncode == 0 or "nothing to commit" in done.stdout + done.stderr):
+                if self.remote:
+                    self.remote.push()
                 return
             time.sleep(2)
         log(f"[git commit failed: {(done or add).stderr.strip()[:300]}]")

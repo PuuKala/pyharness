@@ -5,7 +5,7 @@
     <board>/Doing/     being implemented
     <board>/Done/      finished
     <board>/Failed/    gave up after the retry limit
-    <board>/.locks/    one lock file per ticket being worked on
+    <board>/.locks/    one lock file per ticket being worked on, and .pull (see in_use)
 
 A ticket's stage is the folder it is in. A ticket is being worked on exactly
 when its lock file is locked (flock). The lock belongs to the runner process,
@@ -14,6 +14,7 @@ ticket stays in its stage folder for the next runner to resume. Several
 runners on one machine can share a board; flock does not work across
 machines on most network filesystems.
 """
+import contextlib
 import fcntl
 import os
 import time
@@ -53,12 +54,40 @@ class Board:
     def __init__(self, root):
         self.root = os.path.realpath(root)
         self.locks = os.path.join(self.root, ".locks")
-        for d in (*STAGES, ".locks"):
-            os.makedirs(os.path.join(self.root, d), exist_ok=True)
+        self.make_folders()
         ignore = os.path.join(self.locks, ".gitignore")   # locks never belong in a commit
         if not os.path.exists(ignore):
             with open(ignore, "w") as f:
                 f.write("*\n")
+
+    def make_folders(self):
+        """Also needed after a pull: git removes folders it has emptied."""
+        for d in (*STAGES, ".locks"):
+            os.makedirs(os.path.join(self.root, d), exist_ok=True)
+
+    @contextlib.contextmanager
+    def in_use(self):
+        """Held while looking for and working on a ticket; waits for a pull to finish."""
+        fd = os.open(os.path.join(self.locks, ".pull"), os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH)
+            yield
+        finally:
+            os.close(fd)
+
+    @contextlib.contextmanager
+    def idle(self):
+        """For pulling: yields True if no runner is using the folder, and keeps them out meanwhile."""
+        fd = os.open(os.path.join(self.locks, ".pull"), os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                free = True
+            except BlockingIOError:
+                free = False
+            yield free
+        finally:
+            os.close(fd)
 
     def tickets(self, stage):
         folder = os.path.join(self.root, stage)

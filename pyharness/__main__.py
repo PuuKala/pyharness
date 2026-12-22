@@ -39,14 +39,22 @@ def parse_args(argv=None):
     r.add_argument("--retries", type=int, default=Config.retries,
                    help="failed attempts per stage before a ticket goes to Failed (default %(default)s)")
     r.add_argument("--no-git", action="store_true", help="don't commit after each stage")
+    r.add_argument("--pull", action="store_true",
+                   help="pull new commits between tickets")
+    r.add_argument("--push", metavar="BRANCH",
+                   help="push the runner's commits, only while on BRANCH and only to it (needs --pull)")
     r.add_argument("--runner-id", default="", help="name in locks and ticket logs (default: host-pid)")
     r.add_argument("--poll", type=int, default=Config.poll,
                    help="seconds to wait when the board is empty or no model answers (default %(default)s)")
     r.add_argument("--once", action="store_true", help="stop when no ticket is left instead of waiting")
     a = p.parse_args(argv)
+    if a.pull and a.no_git:
+        p.error("--pull can't be combined with --no-git")
+    if a.push and not a.pull:
+        p.error("--push needs --pull")
     urls = a.url or [os.environ.get("LLAMA_URL", "http://127.0.0.1:8080")]
     config = Config(urls=urls, workdir=a.dir, board=a.board, retries=a.retries,
-                    git=not a.no_git, runner_id=a.runner_id, poll=a.poll, once=a.once, yolo=a.yolo, effort=a.reasoning, max_out=a.max_out,
+                    git=not a.no_git, pull=a.pull, push=a.push, runner_id=a.runner_id, poll=a.poll, once=a.once, yolo=a.yolo, effort=a.reasoning, max_out=a.max_out,
                     max_steps=a.max_steps, ctx=a.ctx, log_path=a.log,
                     template_kwargs=json.loads(a.template_kwargs) if a.template_kwargs else {})
     return config, a.task, a.status
