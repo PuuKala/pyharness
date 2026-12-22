@@ -1,0 +1,15 @@
+--board
+tickets
+-C
+@DIR@
+--url
+openrouter:qwen/qwen4-35b-a3b:free
+--pull
+--push
+ticket-runner-dev
+--max-steps
+80
+--runner-id
+cloud
+--log
+@HOME@/pyharness-cloud.jsonl

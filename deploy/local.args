@@ -1,0 +1,15 @@
+--board
+tickets
+-C
+@DIR@
+--url
+@URL@
+--pull
+--push
+ticket-runner-dev
+--max-steps
+80
+--runner-id
+local
+--log
+@HOME@/pyharness-local.jsonl

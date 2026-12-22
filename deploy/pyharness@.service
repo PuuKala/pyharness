@@ -12,9 +12,12 @@ After=network-online.target
 [Service]
 Type=simple
 # The account the agent works as. It needs write access to the workspace.
-User=pyharness
+User=@USER@
 EnvironmentFile=-/etc/pyharness/%i.env
 Environment=PYTHONUNBUFFERED=1
+# Identity for the commits the runner makes after each finished stage.
+Environment=GIT_AUTHOR_NAME=pyharness GIT_AUTHOR_EMAIL=pyharness@localhost
+Environment=GIT_COMMITTER_NAME=pyharness GIT_COMMITTER_EMAIL=pyharness@localhost
 ExecStart=/usr/bin/python3 /opt/pyharness/pyharness.pyz @/etc/pyharness/%i.args
 # SIGINT lets the runner stop cleanly; its ticket stays in its stage for the next start.
 KillSignal=SIGINT

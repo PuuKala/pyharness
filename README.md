@@ -1,6 +1,6 @@
 # pyharness
 
-A small agent runner for local models served by [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server`, with [OpenRouter](https://openrouter.ai) as an optional fallback. The model gets one tool, a persistent Python interpreter, and works in one folder until the task is done. It can also run in the background as a systemd service, working through a folder of tickets.
+A small agent runner for local models served by [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server`, with [OpenRouter](https://openrouter.ai) as an optional fallback. The model gets one tool, a persistent Python interpreter, and works in one folder until the task is done. It can also run in the background as a systemd service, working through a folder of tickets; see [Installing it as a service](#installing-it-as-a-service).
 
 It is built for small machines and long unattended runs: no dependencies beyond Python's standard library, a system prompt of a few hundred tokens, a sandbox by default, and context management that keeps a 64k-token window usable for long tasks.
 
@@ -114,25 +114,65 @@ Doing (1)
 ...
 ```
 
-### As a systemd service
+## Installing it as a service
 
-`systemd/` has a template unit; each instance is one runner, configured by an arguments file.
+`deploy/` installs the ticket runner as a systemd service that starts at boot. It is meant for a Debian-based machine; on others, install bubblewrap and git yourself first.
+
+**1. Build, and copy to the target machine** (skip the copy if you're on it):
 
 ```bash
 python3 build.py
-sudo mkdir -p /opt/pyharness /etc/pyharness
-sudo cp dist/pyharness.pyz /opt/pyharness/
-sudo cp systemd/pyharness@.service /etc/systemd/system/
-sudo cp systemd/example.args /etc/pyharness/local.args     # edit: workspace, URLs
-sudo cp systemd/example.env /etc/pyharness/local.env       # only for OpenRouter: the API key
-sudo chmod 600 /etc/pyharness/local.env
-sudo useradd --system --create-home pyharness              # or set User= in the unit to your account
-sudo systemctl daemon-reload
-sudo systemctl enable --now pyharness@local
+ssh user@machine mkdir -p pyharness-deploy
+scp dist/pyharness.pyz deploy/* user@machine:pyharness-deploy/
+```
+
+**2. Install, on the target machine.** Give it the address of your llama-server:
+
+```bash
+cd pyharness-deploy        # or deploy/ in a checkout
+sudo sh install.sh --url http://192.168.1.10:8080
+```
+
+| Option | Default | |
+|---|---|---|
+| `--url` | required the first time | the llama-server for the local runner |
+| `--user` | `pyharness`, created if missing | the account the agent works as |
+| `--dir` | `workspace` in that account's home | the folder the agent works in; **everything in it is handed over to that account** |
+
+This installs bubblewrap and git if they're missing, and starts `pyharness@local`. A second service, `pyharness@cloud`, runs on OpenRouter and stays off until you add a key and enable it.
+
+| What | Where |
+|---|---|
+| Program and scripts | `/opt/pyharness/` |
+| Settings, one argument per line | `/etc/pyharness/local.args`, `/etc/pyharness/cloud.args` |
+| OpenRouter key | `/etc/pyharness/cloud.env` (root only) |
+| Guide for that machine | `/opt/README-pyharness.md` |
+
+**3. Give the account access to your repository.** Create a key without a passphrase, since nobody is there to type it:
+
+```bash
+sudo -u pyharness -H ssh-keygen -t ed25519 -N '' -f /home/pyharness/.ssh/id_ed25519
+sudo cat /home/pyharness/.ssh/id_ed25519.pub              # add this as a deploy key with write access
+sudo -u pyharness -H git ls-remote git@example.com:me/project.git     # accept the host key
+```
+
+**4. Choose the project:**
+
+```bash
+sudo /opt/pyharness/switch-project.sh -t 'make test' git@example.com:me/project.git
+```
+
+This clones the project, creates the branch `ticket-runner-dev` (from `-b <branch>` or the default branch) or continues it, commits the ticket folders and the test command there, and pushes that branch. Run it again with another URL to switch projects: it **deletes the old project folder**, after asking if that holds unsaved or unpushed work. Files covered by `.gitignore` are deleted without asking.
+
+Now commit tickets to `tickets/TODO/` on `ticket-runner-dev` and push. Follow the runner with:
+
+```bash
 journalctl -u pyharness@local -f
 ```
 
-A second runner is another args file and `systemctl enable --now pyharness@cloud`. Stopping a runner (`systemctl stop`) ends its current attempt; the ticket stays in its stage and is resumed later. The test command runs inside the sandbox, so whatever it needs (e.g. pytest) must be installed system-wide.
+**Settings** are changed in `/etc/pyharness/`, followed by `sudo systemctl restart pyharness@local`. **To update**, repeat steps 1 and 2 without options; your settings are kept, but the unit file is replaced. **To check the setup**, run `sh smoke-test.sh` from the copied folder as the runner's account: it works through one small ticket with the real model in a throwaway folder.
+
+A further runner is another `<name>.args` file and `systemctl enable --now pyharness@<name>`. Stopping a runner ends its current attempt; the ticket stays in its stage and is resumed later. The test command runs inside the sandbox, so whatever it needs (e.g. pytest) must be installed system-wide.
 
 ## How it works
 
@@ -172,7 +212,7 @@ tests/
   fake_server.py   a scripted stand-in for llama-server
   test_harness.py  behaviour tests, run through the command line
   test_runner.py   ticket runner and provider tests
-systemd/        unit file and example configuration for background runners
+deploy/         installer, service, settings templates and project switcher
 build.py        bundles the package into dist/pyharness.pyz
 ```
 
