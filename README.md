@@ -1,4 +1,4 @@
-# pyharness
+# pyharness - quick and dirty vibecode for harness in edge devices
 
 A small agent runner for local models served by [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server`, with [OpenRouter](https://openrouter.ai) as an optional fallback. The model gets one tool, a persistent Python interpreter, and works in one folder until the task is done. It can also run in the background as a systemd service, working through a folder of tickets; see [Installing it as a service](#installing-it-as-a-service).
 
