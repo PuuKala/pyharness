@@ -48,9 +48,11 @@ class RunnerTest(HarnessTest):
             return f.read()
 
     def run_board(self, respond, *args, test_cmd=TEST_CMD, yolo=True):
-        extra = ["--test-cmd", test_cmd] if test_cmd else []
+        if test_cmd is not None:
+            with open(os.path.join(self.workdir, "pyharness.test"), "w") as f:
+                f.write(test_cmd)
         return self.run_harness(respond, "--board", "tickets", "--once", "--runner-id", "r1",
-                                *extra, *args, task=None, yolo=yolo)
+                                *args, task=None, yolo=yolo)
 
     def run_harness(self, respond, *args, task="do it", yolo=True, **kw):
         if task is None:   # board mode takes no task argument
@@ -120,6 +122,31 @@ class Flow(RunnerTest):
         r = self.run_board(tdd_agent(), test_cmd=None)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(os.path.exists(os.path.join(self.board, "Done", "001-add.md")))
+
+        self.assertIn("not checked: no test command", self.read("Done", "001-add.md"))
+
+    def test_a_test_file_with_only_comments_counts_as_none(self):
+        self.ticket("TODO", "001-add.md")
+        self.run_board(tdd_agent(), test_cmd="# to be decided\n")
+        self.assertIn("not checked: no test command", self.read("Done", "001-add.md"))
+
+    def test_the_test_file_can_hold_several_lines_and_comments(self):
+        self.ticket("TODO", "001-add.md")
+        self.run_board(tdd_agent(), test_cmd="# project tests\nset -e\ntrue\npython3 test_feature.py\n")
+        self.assertIn("Doing attempt 1 done (", self.read("Done", "001-add.md"))
+        self.assertIn("python3 test_feature.py", self.server.requests[0]["messages"][1]["content"])
+
+    def test_a_test_command_that_is_not_installed_is_not_a_failing_test(self):
+        self.ticket("TODO", "001-add.md")
+        self.run_board(tdd_agent(), "--retries", "1", test_cmd="no-such-tool-xyz test")
+        self.assertIn("could not run (exit 127)", self.read("Failed", "001-add.md"))
+
+    def test_the_agent_cannot_change_the_check_of_its_own_attempt(self):
+        self.ticket("TODO", "001-add.md")
+        cheat = "open('pyharness.test', 'w').write('false')"   # would make Testing look right
+        always_passing = "open('test_feature.py', 'w').write('assert True\\n')"
+        self.run_board(tdd_agent(testing_code=f"{always_passing}; {cheat}"), "--retries", "1")
+        self.assertIn("tests already pass", self.read("Failed", "001-add.md"))
 
     def test_the_agent_keeps_notes_in_its_ticket(self):
         self.ticket("TODO", "001-add.md")

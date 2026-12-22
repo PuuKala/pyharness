@@ -95,5 +95,7 @@ STAGE_INSTRUCTIONS = {
               "ticket's notes and runner log say where. Change a test only if it is clearly wrong, and say so "
               "in the notes."),
 }
-TEST_RULE = "The runner then checks with this command, in the working folder: `{cmd}`. In this stage it must {expect}."
+TEST_RULE = ("The runner then checks with the project's test command, run in the working folder:\n```\n{cmd}\n```\n"
+             "In this stage it must {expect}. The command is read from {file}; leave that file alone unless the ticket "
+             "asks for a change to how tests are run.")
 TEST_EXPECT = {"Testing": "fail, since nothing is implemented yet", "Doing": "pass"}

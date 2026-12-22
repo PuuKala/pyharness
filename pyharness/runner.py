@@ -4,8 +4,9 @@ A ticket goes TODO -> Testing -> Doing -> Done, or to Failed. Each stage is
 one or more attempts; an attempt is a fresh agent with a fresh interpreter,
 given the ticket file (which carries its notes and the runner log from
 earlier attempts and stages). An attempt succeeds when the agent ends with
-"RESULT: done" and, if a test command is set, that command fails after
-Testing and passes after Doing. After `retries` failed attempts in one stage
+"RESULT: done" and, if the project has a test command (a file named
+pyharness.test in the working folder), that command fails after Testing and
+passes after Doing. After `retries` failed attempts in one stage
 the ticket goes to Failed.
 
 If no model answers (local server down and fallbacks rate limited), the
@@ -39,7 +40,7 @@ class Runner:
         self.n_ctx = config.ctx or Client(config).context_size()
 
     def run(self):
-        log(f"[runner {self.id} | board {self.board.root} | test command: {self.config.test_cmd or 'none'}]")
+        log(f"[runner {self.id} | board {self.board.root}]")
         while True:
             ticket = self.board.claim(self.id)
             if ticket is None:
@@ -86,11 +87,13 @@ class Runner:
         """One agent run on one stage. Returns "done", "failed" or "paused"."""
         log(f"[{ticket.name}: {stage}, attempt {number}]")
         rel = os.path.relpath(ticket.path, self.workdir)
-        cmd = self.config.test_cmd
+        cmd = self.test_command()   # read before the agent runs, so it can't change its own check
+        log(f"[test command: {cmd or f'none, no {self.config.test_file} in the project'}]")
         task = prompts.TICKET_TASK.format(
             stage=stage, path=rel, text=ticket.read(),
             instructions=prompts.STAGE_INSTRUCTIONS[stage],
-            test_rule=prompts.TEST_RULE.format(cmd=cmd, expect=prompts.TEST_EXPECT[stage]) if cmd else "")
+            test_rule=prompts.TEST_RULE.format(cmd=cmd, expect=prompts.TEST_EXPECT[stage],
+                                              file=self.config.test_file) if cmd else "")
         agent = Agent(self.config, notes_rule=prompts.NOTES_RULE_TICKET.format(ticket=rel), n_ctx=self.n_ctx)
         try:
             finished = agent.run_task(task, pin=True)
@@ -118,11 +121,24 @@ class Runner:
             if code is None:
                 return self.fail(ticket, stage, number, who, f"test command timed out after "
                                  f"{self.config.test_timeout}s", summary, output)
+            if code in (126, 127):   # the shell's codes for "can't run" and "not found": not a test result
+                return self.fail(ticket, stage, number, who, f"the test command could not run (exit {code}); "
+                                 f"check {self.config.test_file} and that its tools are installed", summary, output)
             if (code == 0) != want_pass:
                 why = ("tests fail" if want_pass else "tests already pass, so they don't test anything new")
                 return self.fail(ticket, stage, number, who, f"{why} (exit {code})", summary, output)
-        self.note(ticket, f"{stage} attempt {number} done ({who})", summary)
+        self.note(ticket, f"{stage} attempt {number} done ({who}{'' if cmd else ', not checked: no test command'})",
+                  summary)
         return "done"
+
+    def test_command(self):
+        """The project's test command, or None if it has none (no file, or only comments)."""
+        try:
+            with open(os.path.join(self.workdir, self.config.test_file), encoding="utf-8", errors="replace") as f:
+                text = f.read().strip()
+        except FileNotFoundError:
+            return None
+        return text if any(l.strip() and not l.strip().startswith("#") for l in text.splitlines()) else None
 
     def fail(self, ticket, stage, number, who, why, summary, output=""):
         log(f"[{ticket.name}: {stage} attempt {number} failed: {why}]")

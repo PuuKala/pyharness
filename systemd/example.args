@@ -6,8 +6,6 @@ tickets
 http://192.168.1.10:8080
 --url
 openrouter:qwen/qwen4-35b-a3b:free
---test-cmd
-python3 -m pytest -q
 --max-steps
 80
 --runner-id

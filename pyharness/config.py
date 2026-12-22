@@ -37,7 +37,7 @@ class Config:
 
     # Ticket runner (--board)
     board: str | None = None        # ticket folder, relative to workdir
-    test_cmd: str | None = None     # run in the sandbox to check Testing (must fail) and Doing (must pass)
+    test_file: str = "pyharness.test"   # in workdir: the project's own test command, a shell snippet
     test_timeout: int = 600         # seconds
     retries: int = 3                # attempts per stage before a ticket goes to Failed
     git: bool = True                # commit after each finished stage, if workdir is a git repo

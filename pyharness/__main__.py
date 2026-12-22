@@ -36,7 +36,6 @@ def parse_args(argv=None):
     r = p.add_argument_group("ticket runner")
     r.add_argument("--board", help="work through the ticket board in this folder (inside -C) until stopped")
     r.add_argument("--status", action="store_true", help="show the board and who works on what, then exit")
-    r.add_argument("--test-cmd", help="shell command that must fail after Testing and pass after Doing")
     r.add_argument("--retries", type=int, default=Config.retries,
                    help="failed attempts per stage before a ticket goes to Failed (default %(default)s)")
     r.add_argument("--no-git", action="store_true", help="don't commit after each stage")
@@ -46,7 +45,7 @@ def parse_args(argv=None):
     r.add_argument("--once", action="store_true", help="stop when no ticket is left instead of waiting")
     a = p.parse_args(argv)
     urls = a.url or [os.environ.get("LLAMA_URL", "http://127.0.0.1:8080")]
-    config = Config(urls=urls, workdir=a.dir, board=a.board, test_cmd=a.test_cmd, retries=a.retries,
+    config = Config(urls=urls, workdir=a.dir, board=a.board, retries=a.retries,
                     git=not a.no_git, runner_id=a.runner_id, poll=a.poll, once=a.once, yolo=a.yolo, effort=a.reasoning, max_out=a.max_out,
                     max_steps=a.max_steps, ctx=a.ctx, log_path=a.log,
                     template_kwargs=json.loads(a.template_kwargs) if a.template_kwargs else {})

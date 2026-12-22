@@ -77,7 +77,15 @@ A runner always finishes work in progress first: it picks from Doing, then Testi
 
 **One stage, one attempt at a time.** Each attempt is a fresh agent with a fresh interpreter. It gets the ticket file, which also holds the agent's notes (under `## Notes`, which it maintains) and a `## Runner log` the runner appends after every attempt: when, which runner and model, the result, the agent's summary, and the end of the test output if the check failed. So the Doing stage knows what the Testing stage wrote, and a retry knows why the last attempt failed.
 
-**When a stage is done.** The agent must end with `RESULT: done` (or `RESULT: failed: <reason>`). With `--test-cmd`, the runner also runs that command in the sandbox: after Testing it must *fail* (the tests exist and nothing is implemented yet), after Doing it must *pass*. A stage that fails `--retries` times (default 3) sends the ticket to Failed. An attempt that couldn't reach any model doesn't count.
+**When a stage is done.** The agent must end with `RESULT: done` (or `RESULT: failed: <reason>`). If the project has a test command, the runner also runs it in the sandbox: after Testing it must *fail* (the tests exist and nothing is implemented yet), after Doing it must *pass*. A stage that fails `--retries` times (default 3) sends the ticket to Failed. An attempt that couldn't reach any model doesn't count.
+
+**Test command.** It belongs to the project, not to the runner: put it in a file named `pyharness.test` in the working folder and commit it with the code. The file is a shell snippet, so one line is enough:
+
+```
+cargo test --offline
+```
+
+Or `python3 -m pytest -q`, `godot --headless ...`, `make test`; several lines and `#` comments work too. Exit code 0 means the tests pass. The runner reads the file before each attempt, so edits need no restart, and an agent can't change the check of its own attempt. If the command can't be run at all (exit 126 or 127, e.g. a tool that isn't installed) the attempt fails with that reason. Without the file, the agent's `RESULT: done` is trusted and the ticket log says it wasn't checked.
 
 **Git.** If the working folder is a git repository, the runner commits everything after each finished stage, e.g. `001-login: Testing done`. Git hooks are disabled for these commits, because the agent can write to `.git` and a hook would run outside the sandbox. `--no-git` turns this off.
 
@@ -105,7 +113,7 @@ python3 build.py
 sudo mkdir -p /opt/pyharness /etc/pyharness
 sudo cp dist/pyharness.pyz /opt/pyharness/
 sudo cp systemd/pyharness@.service /etc/systemd/system/
-sudo cp systemd/example.args /etc/pyharness/local.args     # edit: workspace, URLs, test command
+sudo cp systemd/example.args /etc/pyharness/local.args     # edit: workspace, URLs
 sudo cp systemd/example.env /etc/pyharness/local.env       # only for OpenRouter: the API key
 sudo chmod 600 /etc/pyharness/local.env
 sudo useradd --system --create-home pyharness              # or set User= in the unit to your account
